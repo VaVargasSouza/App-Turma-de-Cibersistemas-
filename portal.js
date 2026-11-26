@@ -672,29 +672,24 @@ async function obterRegistroEquipes() {
         )
         : [];
 
+    // Usa a próxima equipe já salva no Firebase.
+    // Só calcula uma nova quando ainda não existe.
+    let proxima;
 
-// Usa a próxima equipe já salva no Firebase.
-// Só calcula uma nova quando ainda não existe.
-let proxima;
+    if (snapshotProxima.exists()) {
+        proxima = normalizarLista(
+            snapshotProxima.data().alunos,
+            nomes
+        );
+    } else {
+        const resultado = calcularEquipeSeguinte(
+            atual,
+            estado,
+            nomes
+        );
 
-if (snapshotProxima.exists()) {
-
-    proxima = normalizarLista(
-        snapshotProxima.data().alunos,
-        nomes
-    );
-
-} else {
-
-    const resultado = calcularEquipeSeguinte(
-        atual,
-        estado,
-        nomes
-    );
-
-    proxima = resultado.equipe;
-}
-
+        proxima = resultado.equipe;
+    }
 
     // Verifica se os documentos precisam ser criados ou corrigidos.
     const mudouEstado =
@@ -840,7 +835,9 @@ function renderizarEtapaQuemLimpou(area, equipeAtual, equipeFutura) {
             ...lista.querySelectorAll('input[type="checkbox"]:checked')
         ].map(input => input.value);
 
-        const alunosPendentes = equipeAtual.filter(nome => !alunosQueLimparam.includes(nome));
+        const alunosPendentes = equipeAtual.filter(
+            nome => !alunosQueLimparam.includes(nome)
+        );
 
         if (alunosPendentes.length > equipeFutura.length) {
             mostrarMensagem(
@@ -870,23 +867,43 @@ function renderizarEtapaQuemLimpou(area, equipeAtual, equipeFutura) {
     area.append(lista, confirmar);
 }
 
-// Segunda etapa: exigir a seleção manual da quantidade exata de substitutos.
-function renderizarEtapaSubstitutos(area, equipeAtual, alunosQueLimparam, alunosPendentes, equipeFutura) {
+// Segunda etapa: selecionar substitutos entre os alunos elegíveis.
+function renderizarEtapaSubstitutos(
+    area,
+    equipeAtual,
+    alunosQueLimparam,
+    alunosPendentes,
+    equipeFutura
+) {
     const quantidadeNecessaria = alunosPendentes.length;
     area.replaceChildren();
 
+    // Exclui quem faltou e quem já foi marcado como quem limpou hoje.
+    const alunosElegiveis = escalaAtual.nomes
+        .filter(nome =>
+            !alunosPendentes.includes(nome) &&
+            !alunosQueLimparam.includes(nome)
+        )
+        .sort((a, b) => a.localeCompare(b, "pt-BR"));
+
     area.append(criarElemento(
         "p",
-        `${quantidadeNecessaria} aluno(s) não foi(ram) selecionado(s). Escolha exatamente ${quantidadeNecessaria} substituto(s) da equipe futura.`,
+        `${quantidadeNecessaria} aluno(s) não foi(ram) selecionado(s). Escolha exatamente ${quantidadeNecessaria} substituto(s).`,
         "texto-confirmacao"
     ));
 
-    const contador = criarElemento("p", `0 de ${quantidadeNecessaria} substitutos selecionados`, "texto-confirmacao");
+    const contador = criarElemento(
+        "p",
+        `0 de ${quantidadeNecessaria} substitutos selecionados`,
+        "texto-confirmacao"
+    );
+
     const lista = document.createElement("div");
     lista.className = "lista-confirmacao-equipe";
+
     const checkboxes = [];
 
-    equipeFutura.forEach(nome => {
+    alunosElegiveis.forEach(nome => {
         const linha = document.createElement("label");
         linha.className = "aluno-confirmacao";
 
@@ -911,11 +928,15 @@ function renderizarEtapaSubstitutos(area, equipeAtual, alunosQueLimparam, alunos
     voltar.className = "btn btn-secundario";
 
     const confirmar = criarBotao("Confirmar substitutos", async () => {
-        const substitutos = checkboxes.filter(item => item.checked).map(item => item.value);
+        const substitutos = checkboxes
+            .filter(item => item.checked)
+            .map(item => item.value);
+
         if (substitutos.length !== quantidadeNecessaria) return;
 
         confirmar.disabled = true;
         voltar.disabled = true;
+
         await finalizarEscalaDoDia(
             equipeAtual,
             alunosQueLimparam,
@@ -924,22 +945,29 @@ function renderizarEtapaSubstitutos(area, equipeAtual, alunosQueLimparam, alunos
             voltar
         );
     });
+
     confirmar.className = "btn-confirmar-limpeza";
     confirmar.disabled = true;
 
     const atualizarContador = () => {
-        const quantidadeSelecionada = checkboxes.filter(item => item.checked).length;
-        contador.textContent = `${quantidadeSelecionada} de ${quantidadeNecessaria} substitutos selecionados`;
+        const quantidadeSelecionada = checkboxes
+            .filter(item => item.checked).length;
+
+        contador.textContent =
+            `${quantidadeSelecionada} de ${quantidadeNecessaria} substitutos selecionados`;
+
         confirmar.disabled = quantidadeSelecionada !== quantidadeNecessaria;
 
-        // Impede ultrapassar a quantidade solicitada; ao desmarcar,
-        // as demais opções voltam a ficar disponíveis.
         checkboxes.forEach(item => {
-            item.disabled = !item.checked && quantidadeSelecionada >= quantidadeNecessaria;
+            item.disabled =
+                !item.checked && quantidadeSelecionada >= quantidadeNecessaria;
         });
     };
 
-    checkboxes.forEach(item => item.addEventListener("change", atualizarContador));
+    checkboxes.forEach(item =>
+        item.addEventListener("change", atualizarContador)
+    );
+
     acoes.append(voltar, confirmar);
     area.append(contador, lista, acoes);
 }
@@ -963,9 +991,18 @@ async function finalizarEscalaDoDia(
             throw new Error("A quantidade de substitutos deve ser igual à quantidade de alunos que não limpou.");
         }
 
-        if (new Set(substitutos).size !== substitutos.length ||
-            substitutos.some(nome => !equipeFuturaOriginal.includes(nome))) {
-            throw new Error("Selecione substitutos diferentes que pertençam à equipe futura.");
+        const alunosElegiveis = nomes.filter(nome =>
+            !alunosQueNaoLimparam.includes(nome) &&
+            !alunosQueLimparam.includes(nome)
+        );
+
+        if (
+            new Set(substitutos).size !== substitutos.length ||
+            substitutos.some(nome => !alunosElegiveis.includes(nome))
+        ) {
+            throw new Error(
+                "Selecione substitutos diferentes que não faltaram e não foram marcados como quem limpou hoje."
+            );
         }
 
         const concluidosHoje = normalizarLista(
